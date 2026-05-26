@@ -1,0 +1,257 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Digital Signage Display</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        body { margin: 0; padding: 0; overflow: hidden; }
+        * { box-sizing: border-box; }
+        video { display: block; }
+        .fade-in { 
+            animation: fadeIn 0.3s ease-in forwards;
+        }
+        @keyframes fadeIn {
+            from { opacity: 0; }
+            to { opacity: 1; }
+        }
+    </style>
+</head>
+<body class="bg-black">
+    <div id="display"></div>
+
+    <script>
+        let state = {
+            groupId: null,
+            groupName: '',
+            videos: [],
+            currentIndex: 0,
+            isTransitioning: false
+        };
+
+        let videoElement = null;
+
+        // Get group ID from URL
+        function getGroupIdFromUrl() {
+            const pathParts = window.location.pathname.split('/');
+            return pathParts[pathParts.length - 1] || 'default';
+        }
+
+        async function loadData() {
+            try {
+                state.groupId = getGroupIdFromUrl();
+                
+                const response = await fetch(`/api/group/${state.groupId}`);
+                
+                if (!response.ok) {
+                    throw new Error('Group not found');
+                }
+                
+                const data = await response.json();
+                const newVideos = data.videos || [];
+                state.groupName = data.name || 'Unknown Group';
+                
+                // Only re-render if videos changed
+                if (JSON.stringify(state.videos) !== JSON.stringify(newVideos)) {
+                    state.videos = newVideos;
+                    
+                    // Reset to first video if playlist changed
+                    if (state.currentIndex >= state.videos.length) {
+                        state.currentIndex = 0;
+                    }
+                    
+                    render();
+                } else if (!document.getElementById('display').innerHTML) {
+                    // Force initial render if display is empty
+                    render();
+                }
+            } catch (error) {
+                console.error('Failed to load data:', error);
+                renderError();
+                setTimeout(loadData, 5000);
+            }
+        }
+
+        // Auto-refresh data every 30 seconds
+        setInterval(loadData, 30000);
+
+        function playNextVideo() {
+            if (state.isTransitioning || state.videos.length === 0) return;
+            
+            state.isTransitioning = true;
+            console.log(`Transitioning from video ${state.currentIndex + 1} to next...`);
+            
+            // Move current video to end of array
+            const videos = [...state.videos];
+            const currentVideo = videos.shift(); // Remove first video
+            videos.push(currentVideo); // Add it to the end
+            
+            state.videos = videos;
+            state.currentIndex = 0; // Always play first video (which is now the next one)
+            
+            // Save the new order to server
+            saveVideoOrder().then(() => {
+                render();
+                setTimeout(() => {
+                    state.isTransitioning = false;
+                }, 500);
+            });
+        }
+
+        async function saveVideoOrder() {
+            try {
+                // Load all groups
+                const response = await fetch('/api/data');
+                const data = await response.json();
+                
+                // Find and update current group
+                const groupIndex = data.groups.findIndex(g => g.id === state.groupId);
+                if (groupIndex !== -1) {
+                    data.groups[groupIndex].videos = state.videos.map((video, index) => ({
+                        ...video,
+                        order: index
+                    }));
+                    
+                    // Save back
+                    await fetch('/api/data', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify(data)
+                    });
+                    console.log('Video order saved successfully');
+                }
+            } catch (error) {
+                console.error('Failed to save video order:', error);
+            }
+        }
+
+        function setupVideoHandlers(video) {
+            if (!video) return;
+
+            const newVideo = video.cloneNode(true);
+            video.parentNode.replaceChild(newVideo, video);
+            videoElement = newVideo;
+
+            let errorCount = 0;
+            const maxErrors = 3;
+
+            newVideo.addEventListener('ended', () => {
+                console.log('Video ended naturally');
+                playNextVideo();
+            });
+
+            newVideo.addEventListener('error', (e) => {
+                console.error('Video error:', e);
+                errorCount++;
+                
+                if (errorCount >= maxErrors) {
+                    console.error('Video failed to load after multiple attempts, removing from playlist');
+                    // Remove the broken video from the playlist
+                    if (state.videos.length > 1) {
+                        const brokenVideo = state.videos.shift();
+                        console.log('Removed broken video:', brokenVideo.name);
+                        saveVideoOrder().then(() => {
+                            playNextVideo();
+                        });
+                    } else {
+                        // Last video is broken, show error
+                        console.error('All videos are broken or missing');
+                        render();
+                    }
+                } else {
+                    setTimeout(playNextVideo, 2000);
+                }
+            });
+
+            newVideo.addEventListener('loadedmetadata', () => {
+                console.log(`Video loaded: ${newVideo.duration.toFixed(2)}s duration`);
+                errorCount = 0; // Reset error count on successful load
+            });
+
+            newVideo.play().catch(err => {
+                console.warn('Autoplay prevented, retrying with muted:', err);
+                newVideo.muted = true;
+                newVideo.play().catch(playErr => {
+                    console.error('Video failed to start:', playErr);
+                    errorCount++;
+                    if (errorCount >= maxErrors) {
+                        console.error('Video failed after multiple attempts');
+                        if (state.videos.length > 1) {
+                            state.videos.shift();
+                            saveVideoOrder().then(() => {
+                                playNextVideo();
+                            });
+                        }
+                    } else {
+                        setTimeout(playNextVideo, 3000);
+                    }
+                });
+            });
+        }
+
+        function renderError() {
+            const display = document.getElementById('display');
+            display.innerHTML = `
+                <div class="min-h-screen bg-gray-900 flex flex-col items-center justify-center text-white">
+                    <div class="text-center">
+                        <svg xmlns="http://www.w3.org/2000/svg" width="96" height="96" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="mx-auto mb-4 text-red-600">
+                            <circle cx="12" cy="12" r="10"/>
+                            <line x1="12" x2="12" y1="8" y2="12"/>
+                            <line x1="12" x2="12.01" y1="16" y2="16"/>
+                        </svg>
+                        <h2 class="text-3xl font-bold mb-2">Group Not Found</h2>
+                        <p class="text-gray-400 mb-4">The TV group "${state.groupId}" does not exist.</p>
+                        <div class="animate-pulse text-blue-400">Retrying...</div>
+                    </div>
+                </div>
+            `;
+        }
+
+        function render() {
+            const display = document.getElementById('display');
+
+            if (state.videos.length === 0) {
+                display.innerHTML = `
+                    <div class="min-h-screen bg-gray-900 flex flex-col items-center justify-center text-white">
+                        <div class="text-center">
+                            <svg xmlns="http://www.w3.org/2000/svg" width="96" height="96" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="mx-auto mb-4 text-gray-600">
+                                <path d="m16 13 5.223 3.482a.5.5 0 0 0 .777-.416V7.87a.5.5 0 0 0-.752-.432L16 10.5"/>
+                                <rect x="2" y="6" width="14" height="12" rx="2"/>
+                            </svg>
+                            <h2 class="text-3xl font-bold mb-2">${state.groupName}</h2>
+                            <p class="text-gray-400 mb-4">Waiting for video content...</p>
+                            <div class="animate-pulse text-blue-400">Loading...</div>
+                        </div>
+                    </div>
+                `;
+                return;
+            }
+            
+            const currentVideo = state.videos[state.currentIndex];
+            
+            display.innerHTML = `
+                <div class="min-h-screen flex items-center justify-center relative bg-black">
+                    <video 
+                        id="currentVideo" 
+                        src="${currentVideo.url}" 
+                        class="w-full h-screen object-contain fade-in" 
+                        autoplay 
+                        muted 
+                        playsinline>
+                    </video>
+                </div>
+            `;
+
+            const video = document.getElementById('currentVideo');
+            if (video) {
+                setupVideoHandlers(video);
+            }
+        }
+
+        // Initialize
+        console.log('Digital Signage Display initialized for group:', getGroupIdFromUrl());
+        loadData();
+    </script>
+</body>
+</html>

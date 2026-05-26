@@ -1,0 +1,487 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Digital Signage - Admin Panel</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        body { margin: 0; padding: 0; overflow-x: hidden; }
+        * { box-sizing: border-box; }
+        .dragging { opacity: 0.5; }
+    </style>
+</head>
+<body>
+    <div id="app"></div>
+
+    <script>
+        const icons = {
+            monitor: '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="20" height="14" x="2" y="3" rx="2"/><line x1="8" x2="16" y1="21" y2="21"/><line x1="12" x2="12" y1="17" y2="21"/></svg>',
+            externalLink: '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" x2="21" y1="14" y2="3"/></svg>',
+            video: '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m16 13 5.223 3.482a.5.5 0 0 0 .777-.416V7.87a.5.5 0 0 0-.752-.432L16 10.5"/><rect x="2" y="6" width="14" height="12" rx="2"/></svg>',
+            trash: '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/></svg>',
+            grip: '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="12" r="1"/><circle cx="9" cy="5" r="1"/><circle cx="9" cy="19" r="1"/><circle cx="15" cy="12" r="1"/><circle cx="15" cy="5" r="1"/><circle cx="15" cy="19" r="1"/></svg>',
+            plus: '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14"/><path d="M12 5v14"/></svg>',
+            tv: '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="20" height="15" x="2" y="7" rx="2" ry="2"/><polyline points="17 2 12 7 7 2"/></svg>'
+        };
+
+        let state = {
+            groups: [],
+            selectedGroupId: null
+        };
+
+        let draggedItem = null;
+
+        // Initialize state
+        function initializeState() {
+            if (!state.groups) {
+                state.groups = [];
+            }
+            if (!Array.isArray(state.groups)) {
+                state.groups = [];
+            }
+        }
+
+        async function loadData() {
+            try {
+                const response = await fetch('/api/data');
+                if (!response.ok) {
+                    throw new Error('Failed to fetch data');
+                }
+                
+                const data = await response.json();
+                console.log('Loaded data:', data);
+                
+                // Ensure groups is always an array
+                state.groups = Array.isArray(data.groups) ? data.groups : [];
+                
+                if (!state.selectedGroupId && state.groups.length > 0) {
+                    state.selectedGroupId = state.groups[0].id;
+                }
+                
+                render();
+            } catch (error) {
+                console.error('Failed to load data:', error);
+                // Initialize with empty array on error
+                state.groups = [];
+                render();
+            }
+        }
+
+        async function saveData() {
+            try {
+                await fetch('/api/data', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ groups: state.groups })
+                });
+            } catch (error) {
+                console.error('Failed to save data:', error);
+                alert('Failed to save changes.');
+            }
+        }
+
+        async function createGroup() {
+            // Initialize state just in case
+            initializeState();
+            
+            const groupName = prompt('Enter TV Group Name:', 'TV ' + (state.groups.length + 1));
+            if (!groupName || groupName.trim() === '') return;
+            
+            try {
+                console.log('Creating group with name:', groupName);
+                
+                const response = await fetch('/api/groups', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ name: groupName.trim() })
+                });
+                
+                if (!response.ok) {
+                    throw new Error(`Server error: ${response.status}`);
+                }
+                
+                const result = await response.json();
+                console.log('Create group response:', result);
+                
+                if (result.success && result.group) {
+                    // Double check state.groups is an array
+                    if (!Array.isArray(state.groups)) {
+                        console.warn('state.groups was not an array, reinitializing');
+                        state.groups = [];
+                    }
+                    
+                    state.groups.push(result.group);
+                    state.selectedGroupId = result.group.id;
+                    console.log('Group added successfully, new groups:', state.groups);
+                    render();
+                } else {
+                    throw new Error('Invalid response from server: ' + JSON.stringify(result));
+                }
+            } catch (error) {
+                console.error('Failed to create group:', error);
+                alert('Failed to create group: ' + error.message);
+            }
+        }
+
+        async function deleteGroup(groupId) {
+            const group = state.groups.find(g => g.id === groupId);
+            if (!group) return;
+            
+            if (!confirm(`Delete "${group.name}" and all its ${group.videos.length} video(s)?\n\nThis will permanently delete all video files and cannot be undone.`)) return;
+            
+            try {
+                const response = await fetch(`/api/groups/${groupId}`, {
+                    method: 'DELETE'
+                });
+                
+                if (response.ok) {
+                    // Remove from state
+                    state.groups = state.groups.filter(g => g.id !== groupId);
+                    
+                    // If this was the selected group, select another one
+                    if (state.selectedGroupId === groupId) {
+                        state.selectedGroupId = state.groups.length > 0 ? state.groups[0].id : null;
+                    }
+                    
+                    render();
+                    alert('Group and all its videos deleted successfully!');
+                } else {
+                    const errorData = await response.json().catch(() => ({ error: 'Unknown error' }));
+                    throw new Error(errorData.error || 'Failed to delete group');
+                }
+            } catch (error) {
+                console.error('Failed to delete group:', error);
+                alert('Failed to delete group: ' + error.message);
+            }
+        }
+
+        function selectGroup(groupId) {
+            state.selectedGroupId = groupId;
+            render();
+        }
+
+        function getSelectedGroup() {
+            return state.groups.find(g => g.id === state.selectedGroupId);
+        }
+        
+        async function uploadVideo(e) {
+            e.preventDefault();
+            const form = e.target;
+            const fileInput = form.contentFile;
+            
+            if (fileInput.files.length === 0) {
+                alert('Please select a video file.');
+                return;
+            }
+
+            const group = getSelectedGroup();
+            if (!group) {
+                alert('Please select a group first.');
+                return;
+            }
+
+            const file = fileInput.files[0];
+            const formData = new FormData();
+            formData.append('contentFile', file);
+
+            const statusText = document.getElementById('upload-status-text');
+            const submitBtn = form.querySelector('button[type="submit"]');
+            
+            try {
+                statusText.textContent = 'Uploading video...';
+                statusText.classList.remove('hidden', 'text-red-400', 'text-green-400');
+                statusText.classList.add('text-yellow-400');
+                submitBtn.disabled = true;
+
+                const response = await fetch('/api/upload-content', {
+                    method: 'POST',
+                    body: formData
+                });
+
+                const result = await response.json();
+                
+                if (!response.ok || result.error) {
+                    throw new Error(result.error || 'Failed to upload file.');
+                }
+
+                group.videos.push({
+                    id: result.video.id,
+                    url: result.video.url,
+                    name: result.video.name,
+                    order: group.videos.length
+                });
+
+                await saveData();
+
+                statusText.textContent = 'Video uploaded successfully!';
+                statusText.classList.remove('text-yellow-400');
+                statusText.classList.add('text-green-400');
+                
+                form.reset();
+                updatePlaylistOnly();
+                
+            } catch (error) {
+                statusText.textContent = `Upload failed: ${error.message}`;
+                statusText.classList.remove('text-yellow-400', 'text-green-400');
+                statusText.classList.add('text-red-400');
+                console.error('Upload error:', error);
+            } finally {
+                submitBtn.disabled = false;
+                setTimeout(() => {
+                    statusText.classList.add('hidden');
+                }, 5000);
+            }
+        }
+        
+        async function removeVideo(videoId) {
+            if (!confirm('Are you sure you want to remove this video?')) {
+                return;
+            }
+
+            const group = getSelectedGroup();
+            if (!group) return;
+            
+            try {
+                const deleteResponse = await fetch(`/api/video/${group.id}/${videoId}`, {
+                    method: 'DELETE'
+                });
+
+                if (!deleteResponse.ok) {
+                    const errorData = await deleteResponse.json().catch(() => ({ error: 'Unknown error' }));
+                    throw new Error(errorData.error || 'Failed to delete file.');
+                }
+                
+                group.videos = group.videos.filter(v => v.id !== videoId);
+                await saveData();
+                updatePlaylistOnly();
+
+            } catch (error) {
+                console.error('Video removal failed:', error);
+                alert(`Error: ${error.message}`);
+            }
+        }
+
+        function handleDragStart(e, index) {
+            draggedItem = index;
+            e.target.classList.add('dragging');
+        }
+
+        function handleDragEnd(e) {
+            e.target.classList.remove('dragging');
+        }
+
+        function handleDragOver(e) {
+            e.preventDefault();
+        }
+
+        function handleDrop(e, dropIndex) {
+            e.preventDefault();
+            
+            const group = getSelectedGroup();
+            if (!group) return;
+            
+            if (draggedItem === null || draggedItem === dropIndex) return;
+
+            const items = [...group.videos];
+            const [draggedVideo] = items.splice(draggedItem, 1);
+            items.splice(dropIndex, 0, draggedVideo);
+            
+            group.videos = items.map((video, index) => ({
+                ...video,
+                order: index
+            }));
+            
+            saveData();
+            render();
+            draggedItem = null;
+        }
+
+        function openDisplay(groupId) {
+            window.open(`/display/${groupId}`, '_blank');
+        }
+
+        function copyDisplayLink(groupId) {
+            const link = `${window.location.origin}/display/${groupId}`;
+            navigator.clipboard.writeText(link).then(() => {
+                alert('Display link copied to clipboard!');
+            });
+        }
+
+        function updatePlaylistOnly() {
+            const playlistContainer = document.getElementById('playlist-container');
+            if (!playlistContainer) return;
+            
+            const group = getSelectedGroup();
+            if (!group) return;
+            
+            const videosHtml = group.videos.length > 0 ? group.videos.map((video, index) => `
+                <div class="bg-gray-700 p-4 rounded-lg border border-gray-600 flex items-center gap-4" 
+                     draggable="true"
+                     ondragstart="handleDragStart(event, ${index})"
+                     ondragend="handleDragEnd(event)"
+                     ondragover="handleDragOver(event)"
+                     ondrop="handleDrop(event, ${index})">
+                    <div class="cursor-move text-gray-400 flex-shrink-0">${icons.grip}</div>
+                    <div class="flex-shrink-0">
+                        <video src="${video.url}" class="w-32 h-20 object-cover rounded" preload="metadata"></video>
+                    </div>
+                    <div class="flex-grow">
+                        <div class="flex items-center gap-2 mb-1">
+                            <span class="w-4 h-4 text-blue-400">${icons.video}</span>
+                            <h3 class="font-semibold">${video.name}</h3>
+                        </div>
+                        <p class="text-xs text-gray-400">Position: ${index + 1} of ${group.videos.length}</p>
+                    </div>
+                    <button onclick="removeVideo('${video.id}')" class="flex items-center gap-2 text-red-400 hover:text-red-300 px-3 py-2 rounded transition flex-shrink-0">
+                        <span class="w-5 h-5">${icons.trash}</span>
+                    </button>
+                </div>
+            `).join('') : `
+                <div class="bg-gray-700 rounded-lg p-8 text-center text-gray-400">
+                    <p class="text-lg">No videos uploaded yet. Upload videos to create your playlist.</p>
+                </div>
+            `;
+            
+            playlistContainer.innerHTML = videosHtml;
+            
+            const playlistHeader = playlistContainer.previousElementSibling;
+            if (playlistHeader) {
+                const countElement = playlistHeader.querySelector('h2');
+                if (countElement) {
+                    countElement.textContent = `Video Playlist (${group.videos.length})`;
+                }
+            }
+        }
+
+        function render() {
+            const app = document.getElementById('app');
+            const group = getSelectedGroup();
+            
+            const groupsHtml = state.groups.map(g => {
+                const isSelected = g.id === state.selectedGroupId;
+                return `
+                    <div class="${isSelected ? 'bg-blue-600' : 'bg-gray-700 hover:bg-gray-600'} rounded-lg p-4 cursor-pointer transition" onclick="selectGroup('${g.id}')">
+                        <div class="flex items-center justify-between mb-2">
+                            <div class="flex items-center gap-2">
+                                <span class="w-5 h-5">${icons.tv}</span>
+                                <h3 class="font-semibold">${g.name}</h3>
+                            </div>
+                            <button onclick="event.stopPropagation(); deleteGroup('${g.id}')" class="text-red-400 hover:text-red-300 p-1" title="Delete group">
+                                <span class="w-4 h-4">${icons.trash}</span>
+                            </button>
+                        </div>
+                        <p class="text-sm text-gray-300">${g.videos.length} video${g.videos.length !== 1 ? 's' : ''}</p>
+                        <div class="flex gap-2 mt-3">
+                            <button onclick="event.stopPropagation(); openDisplay('${g.id}')" class="flex-1 text-xs bg-green-600 hover:bg-green-700 px-3 py-1 rounded transition">Open</button>
+                            <button onclick="event.stopPropagation(); copyDisplayLink('${g.id}')" class="flex-1 text-xs bg-gray-600 hover:bg-gray-500 px-3 py-1 rounded transition">Copy Link</button>
+                        </div>
+                    </div>
+                `;
+            }).join('');
+            
+            const videosHtml = group && group.videos.length > 0 ? group.videos.map((video, index) => `
+                <div class="bg-gray-700 p-4 rounded-lg border border-gray-600 flex items-center gap-4" 
+                     draggable="true"
+                     ondragstart="handleDragStart(event, ${index})"
+                     ondragend="handleDragEnd(event)"
+                     ondragover="handleDragOver(event)"
+                     ondrop="handleDrop(event, ${index})">
+                    <div class="cursor-move text-gray-400 flex-shrink-0">${icons.grip}</div>
+                    <div class="flex-shrink-0">
+                        <video src="${video.url}" class="w-32 h-20 object-cover rounded" preload="metadata"></video>
+                    </div>
+                    <div class="flex-grow">
+                        <div class="flex items-center gap-2 mb-1">
+                            <span class="w-4 h-4 text-blue-400">${icons.video}</span>
+                            <h3 class="font-semibold">${video.name}</h3>
+                        </div>
+                        <p class="text-xs text-gray-400">Position: ${index + 1} of ${group.videos.length}</p>
+                    </div>
+                    <button onclick="removeVideo('${video.id}')" class="flex items-center gap-2 text-red-400 hover:text-red-300 px-3 py-2 rounded transition flex-shrink-0">
+                        <span class="w-5 h-5">${icons.trash}</span>
+                    </button>
+                </div>
+            `).join('') : `
+                <div class="bg-gray-700 rounded-lg p-8 text-center text-gray-400">
+                    <p class="text-lg">${group ? 'No videos uploaded yet. Upload videos to create your playlist.' : 'Select or create a group to get started.'}</p>
+                </div>
+            `;
+
+            app.innerHTML = `
+                <div class="min-h-screen bg-gray-900 text-white p-8">
+                    <div class="max-w-7xl mx-auto">
+                        <div class="flex items-center gap-3 mb-8">
+                            <div class="w-10 h-10 text-blue-400">${icons.monitor}</div>
+                            <h1 class="text-3xl font-bold">Digital Signage Manager</h1>
+                        </div>
+
+                        <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
+                            <!-- TV Groups Sidebar -->
+                            <div class="lg:col-span-1">
+                                <div class="bg-gray-800 rounded-lg p-6">
+                                    <div class="flex items-center justify-between mb-4">
+                                        <h2 class="text-xl font-semibold">TV Groups</h2>
+                                        <button onclick="createGroup()" class="flex items-center gap-1 bg-blue-600 hover:bg-blue-700 px-3 py-2 rounded-lg transition">
+                                            
+                                            <span class="text-sm">New</span>
+                                        </button>
+                                    </div>
+                                    <div class="space-y-3">
+                                        ${groupsHtml}
+                                    </div>
+                                </div>
+                            </div>
+
+                            <!-- Main Content -->
+                            <div class="lg:col-span-2">
+                                ${group ? `
+                                    <div class="bg-gray-800 rounded-lg p-6 mb-6">
+                                        <h2 class="text-xl font-semibold mb-4">Upload Video to "${group.name}"</h2>
+                                        <form onsubmit="uploadVideo(event)" class="space-y-4">
+                                            <div>
+                                                <label for="contentFile" class="block text-sm font-medium text-gray-300 mb-2">
+                                                    Select Video File (Max 100MB)
+                                                </label>
+                                                <input type="file" id="contentFile" name="contentFile" accept="video/*" required
+                                                       class="w-full bg-gray-700 border border-gray-600 rounded px-3 py-2 text-sm text-white"/>
+                                            </div>
+                                            <button type="submit" class="w-full bg-blue-600 hover:bg-blue-700 text-white font-semibold py-2 px-4 rounded-lg transition">
+                                                Add Video to Playlist
+                                            </button>
+                                            <div id="upload-status-text" class="text-yellow-400 text-sm mt-2 hidden text-center"></div>
+                                        </form>
+                                    </div>
+                                    
+                                    <div class="bg-gray-800 rounded-lg p-6">
+                                        <div class="flex items-center justify-between mb-4">
+                                            <h2 class="text-xl font-semibold">Video Playlist (${group.videos.length})</h2>
+                                            ${group.videos.length > 0 ? '<p class="text-sm text-gray-400">Drag to reorder</p>' : ''}
+                                        </div>
+                                        <div id="playlist-container" class="space-y-3">
+                                            ${videosHtml}
+                                        </div>
+                                    </div>
+                                ` : `
+                                    <div class="bg-gray-800 rounded-lg p-12 text-center">
+                                        <div class="w-16 h-16 text-gray-600 mx-auto mb-4">${icons.tv}</div>
+                                        <h2 class="text-2xl font-bold mb-2">No Group Selected</h2>
+                                        <p class="text-gray-400 mb-6">Create a new TV group to get started</p>
+                                        <button onclick="createGroup()" class="bg-blue-600 hover:bg-blue-700 px-6 py-3 rounded-lg font-semibold transition">
+                                            Create First Group
+                                        </button>
+                                    </div>
+                                `}
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            `;
+        }
+
+        // Initialize
+        initializeState();
+        loadData();
+    </script>
+</body>
+</html>
